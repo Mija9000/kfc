@@ -1,0 +1,30 @@
+{
+  "name": "kfc-order-system",
+  "version": "0.3.0",
+  "description": "KFC Order Management System - Serverless Backend (30% Avance)",
+  "main": "index.js",
+  "scripts": {
+    "dev": "serverless offline start",
+    "deploy": "serverless deploy --stage dev",
+    "deploy:prod": "serverless deploy --stage prod",
+    "remove": "serverless remove --stage dev",
+    "logs": "serverless logs -f",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "serverless",
+    "aws",
+    "lambda",
+    "kfc",
+    "order-management"
+  ],
+  "author": "Grupo Cloud Computing CS2032",
+  "license": "MIT",
+  "devDependencies": {
+    "serverless": "^3.35.2",
+    "serverless-dynamodb-local": "^0.2.40",
+    "serverless-offline": "^13.3.0",
+    "serverless-python-requirements": "^6.1.0"
+  },
+  "dependencies": {}
+}

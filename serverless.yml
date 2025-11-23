@@ -1,0 +1,424 @@
+service: kfc-order-system
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  
+  environment:
+    USERS_TABLE: ${self:service}-users-${sls:stage}
+    PRODUCTS_TABLE: ${self:service}-products-${sls:stage}
+    ORDERS_TABLE: ${self:service}-orders-${sls:stage}
+    TENANTS_TABLE: ${self:service}-tenants-${sls:stage}
+    JWT_SECRET: ${env:JWT_SECRET, 'your-secret-key-kfc-2025'}
+    EVENTBRIDGE_EVENT_BUS: ${self:service}-event-bus-${sls:stage}
+    REGION: ${aws:region}
+    STAGE: ${sls:stage}
+  
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:Query
+        - dynamodb:Scan
+        - dynamodb:GetItem
+        - dynamodb:PutItem
+        - dynamodb:UpdateItem
+        - dynamodb:DeleteItem
+        - dynamodb:BatchGetItem
+        - dynamodb:BatchWriteItem
+      Resource:
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.USERS_TABLE}
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.USERS_TABLE}/index/*
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.PRODUCTS_TABLE}
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.PRODUCTS_TABLE}/index/*
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.ORDERS_TABLE}
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.ORDERS_TABLE}/index/*
+        - arn:aws:dynamodb:${aws:region}:*:table/${self:provider.environment.TENANTS_TABLE}
+    
+    - Effect: Allow
+      Action:
+        - events:PutEvents
+      Resource:
+        - arn:aws:events:${aws:region}:*:event-bus/${self:provider.environment.EVENTBRIDGE_EVENT_BUS}
+    
+    - Effect: Allow
+      Action:
+        - states:StartExecution
+      Resource:
+        - arn:aws:states:${aws:region}:*:stateMachine:*
+    
+    - Effect: Allow
+      Action:
+        - s3:GetObject
+        - s3:PutObject
+        - s3:DeleteObject
+      Resource:
+        - arn:aws:s3:::${self:service}-bucket-${sls:stage}/*
+
+plugins:
+  - serverless-python-requirements
+  - serverless-dynamodb-local
+  - serverless-offline
+
+custom:
+  pythonRequirements:
+    dockerizePip: true
+  dynamodb:
+    stages:
+      - dev
+    start:
+      port: 8000
+      inMemory: true
+      migrate: true
+      seed: false
+
+functions:
+  # ==================== AUTH HANDLERS ====================
+  login:
+    handler: src/handlers/auth.login
+    events:
+      - http:
+          path: auth/login
+          method: post
+          cors: true
+    description: User login and JWT token generation
+
+  register:
+    handler: src/handlers/auth.register
+    events:
+      - http:
+          path: auth/register
+          method: post
+          cors: true
+    description: Register new user
+
+  # ==================== USER HANDLERS ====================
+  createUser:
+    handler: src/handlers/users.create_user
+    events:
+      - http:
+          path: users
+          method: post
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Create a new user (admin only)
+
+  getUser:
+    handler: src/handlers/users.get_user
+    events:
+      - http:
+          path: users/{userId}
+          method: get
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Get user by ID
+
+  listUsers:
+    handler: src/handlers/users.list_users
+    events:
+      - http:
+          path: users
+          method: get
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: List all users (tenant-based)
+
+  updateUser:
+    handler: src/handlers/users.update_user
+    events:
+      - http:
+          path: users/{userId}
+          method: put
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Update user information
+
+  # ==================== PRODUCT HANDLERS ====================
+  createProduct:
+    handler: src/handlers/products.create_product
+    events:
+      - http:
+          path: products
+          method: post
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Create new product (admin only)
+
+  getProduct:
+    handler: src/handlers/products.get_product
+    events:
+      - http:
+          path: products/{productId}
+          method: get
+          cors: true
+    description: Get product by ID
+
+  listProducts:
+    handler: src/handlers/products.list_products
+    events:
+      - http:
+          path: products
+          method: get
+          cors: true
+    description: List all products available
+
+  updateProduct:
+    handler: src/handlers/products.update_product
+    events:
+      - http:
+          path: products/{productId}
+          method: put
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Update product information
+
+  deleteProduct:
+    handler: src/handlers/products.delete_product
+    events:
+      - http:
+          path: products/{productId}
+          method: delete
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Delete product
+
+  # ==================== ORDER HANDLERS ====================
+  createOrder:
+    handler: src/handlers/orders.create_order
+    events:
+      - http:
+          path: orders
+          method: post
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Create new order
+
+  getOrder:
+    handler: src/handlers/orders.get_order
+    events:
+      - http:
+          path: orders/{orderId}
+          method: get
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Get order by ID
+
+  listOrders:
+    handler: src/handlers/orders.list_orders
+    events:
+      - http:
+          path: orders
+          method: get
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: List orders (tenant-based)
+
+  updateOrderStatus:
+    handler: src/handlers/orders.update_order_status
+    events:
+      - http:
+          path: orders/{orderId}/status
+          method: put
+          cors: true
+          authorizer:
+            type: TOKEN
+            identitySource: method.request.header.Authorization
+            validationExpression: .*
+    description: Update order status (workflow)
+
+  processOrderEvent:
+    handler: src/handlers/orders.process_order_event
+    events:
+      - eventBridge:
+          eventBus: ${self:provider.environment.EVENTBRIDGE_EVENT_BUS}
+          pattern:
+            source:
+              - kfc.orders
+            detail-type:
+              - Order Created
+              - Order Status Changed
+    description: Process order events from EventBridge
+
+resources:
+  Resources:
+    # ==================== DYNAMODB TABLES ====================
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.USERS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: tenantId
+            AttributeType: S
+          - AttributeName: userId
+            AttributeType: S
+          - AttributeName: email
+            AttributeType: S
+        KeySchema:
+          - AttributeName: tenantId
+            KeyType: HASH
+          - AttributeName: userId
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: emailIndex
+            KeySchema:
+              - AttributeName: email
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+
+    ProductsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.PRODUCTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: tenantId
+            AttributeType: S
+          - AttributeName: productId
+            AttributeType: S
+          - AttributeName: category
+            AttributeType: S
+        KeySchema:
+          - AttributeName: tenantId
+            KeyType: HASH
+          - AttributeName: productId
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: categoryIndex
+            KeySchema:
+              - AttributeName: tenantId
+                KeyType: HASH
+              - AttributeName: category
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+
+    OrdersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.ORDERS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: tenantId
+            AttributeType: S
+          - AttributeName: orderId
+            AttributeType: S
+          - AttributeName: userId
+            AttributeType: S
+          - AttributeName: createdAt
+            AttributeType: N
+        KeySchema:
+          - AttributeName: tenantId
+            KeyType: HASH
+          - AttributeName: orderId
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: userIdIndex
+            KeySchema:
+              - AttributeName: tenantId
+                KeyType: HASH
+              - AttributeName: userId
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          - IndexName: createdAtIndex
+            KeySchema:
+              - AttributeName: tenantId
+                KeyType: HASH
+              - AttributeName: createdAt
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+        TimeToLiveSpecification:
+          AttributeName: expirationTime
+          Enabled: true
+
+    TenantsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.TENANTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: tenantId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: tenantId
+            KeyType: HASH
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+
+    # ==================== EVENTBRIDGE EVENT BUS ====================
+    KFCEventBus:
+      Type: AWS::Events::EventBus
+      Properties:
+        Name: ${self:provider.environment.EVENTBRIDGE_EVENT_BUS}
+
+    # ==================== S3 BUCKET ====================
+    KFCOrdersBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:service}-bucket-${sls:stage}-${aws:accountId}
+        VersioningConfiguration:
+          Status: Enabled
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+
+  Outputs:
+    ApiEndpoint:
+      Description: API Gateway Endpoint URL
+      Value: !Sub "https://${ApiGatewayRestApi}.execute-api.${AWS::Region}.amazonaws.com/${sls:stage}"
+    UsersTableName:
+      Description: Users DynamoDB Table Name
+      Value: !Ref UsersTable
+    ProductsTableName:
+      Description: Products DynamoDB Table Name
+      Value: !Ref ProductsTable
+    OrdersTableName:
+      Description: Orders DynamoDB Table Name
+      Value: !Ref OrdersTable
+    EventBusName:
+      Description: EventBridge Event Bus Name
+      Value: !Ref KFCEventBus
